@@ -378,6 +378,86 @@ string makeWebUrl(string path) {
 	return url + "?p=" + p;
 }
 
+string bilibiliSubtitleHelper() {
+	return HostGetExecuteFolder() + "\\Extension\\Media\\PlayParse\\BilibiliLiveDanmaku.exe";
+}
+
+string danmakuStyleArgs() {
+	return " -font=" + HostUrlEncode(ConfigData.danmakuFont) +
+		" -size=" + ConfigData.danmakuFontSize + " -opacity=" + ConfigData.danmakuOpacity +
+		" -area=" + ConfigData.danmakuDisplayArea + " -stay=" + ConfigData.danmakuStayTime;
+}
+
+bool addLocalVideoSubtitles(dictionary &MetaData, const string &in cid, const string &in title, JsonValue &in subs) {
+	string helper = bilibiliSubtitleHelper();
+	if (!HostFileExist(helper)) {
+		return false;
+	}
+	string args = "-vod -cid=" + cid + danmakuStyleArgs();
+	array<dictionary> tracks;
+	dictionary danmaku;
+	danmaku["name"] = "【弹幕】" + title;
+	danmaku["langCode"] = "zxx";
+	tracks.insertLast(danmaku);
+	if (subs.isArray()) {
+		for (int i = 0; i < subs.size(); i++) {
+			JsonValue sub = subs[i];
+			string source = HostUrlEncode(sub["subtitle_url"].asString());
+			if (source.empty() || source.length() > 4096) {
+				continue;
+			}
+			if (args.length() + source.length() > 24000) {
+				break;
+			}
+			args += " -source=" + source;
+			dictionary track;
+			track["name"] = "【字幕】" + sub["lan_doc"].asString();
+			track["langCode"] = sub["lan"].asString();
+			tracks.insertLast(track);
+		}
+	}
+	string base = HostExecuteProgram(helper, args);
+	if (base.find("http://127.0.0.1:") != 0) {
+		return false;
+	}
+	tracks[0]["url"] = base + "danmaku.ass";
+	for (uint i = 1; i < tracks.size(); i++) {
+		tracks[i]["url"] = base + (i - 1) + ".srt";
+	}
+	MetaData["subtitle"] = tracks;
+	return true;
+}
+
+void addVideoSubtitles(dictionary &MetaData, const string &in cid, const string &in title, JsonValue &in subs) {
+	if (addLocalVideoSubtitles(MetaData, cid, title, subs) || ConfigData.danmakuUrl.empty()) {
+		return;
+	}
+	// A script-only installation still uses its configured remote converter.
+	array<dictionary> tracks;
+	dictionary danmaku;
+	danmaku["name"] = "【弹幕】" + title;
+	danmaku["url"] = ConfigData.danmakuUrl + cid;
+	tracks.insertLast(danmaku);
+	if (subs.isArray()) {
+		for (int i = 0; i < subs.size(); i++) {
+			JsonValue sub = subs[i];
+			string source = sub["subtitle_url"].asString();
+			if (source.find("//") == 0) {
+				source = "http:" + source;
+			}
+			if (source.find("http://") != 0 && source.find("https://") != 0) {
+				continue;
+			}
+			dictionary track;
+			track["name"] = "【字幕】" + sub["lan_doc"].asString();
+			track["langCode"] = sub["lan"].asString();
+			track["url"] = ConfigData.subtitleUrl + source;
+			tracks.insertLast(track);
+		}
+	}
+	MetaData["subtitle"] = tracks;
+}
+
 string Video(string bvid, const string &in path, dictionary &MetaData, array<dictionary> &QualityList) {
 	log("--------------------------------------------------");
 	string res;
@@ -391,7 +471,7 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 	int p = parseInt(parse(path, "p", "1"));
 	bool ispgc = false;
 	string webUrl = path;
-	array<dictionary> subtitle;
+	JsonValue subs;
 	res = apiPost("/x/web-interface/view?bvid=" + bvid);
 	if (res.empty()) {
 		return url;
@@ -407,6 +487,9 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 						break;
 					}
 				}
+			}
+			if (p < 1 || p > data["pages"].size()) {
+				return url;
 			}
 			cid = data["pages"][p-1]["cid"].asString();
 			title = data["pages"][p-1]["part"].asString();
@@ -426,44 +509,16 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 				ispgc = true;
 			}
 			MetaData["webUrl"] = makeWebUrl(webUrl);
-			if (ConfigData.danmakuEnable) {
-				dictionary dic;
-				dic["name"] = "【弹幕】" + title;
-				dic["url"] = ConfigData.danmakuUrl + cid;
-				subtitle.insertLast(dic);
-			}
 		} else {
 			return url;
 		}
 	}
 
 	res = apiPost("/x/player/wbi/v2?bvid=" + bvid + "&cid=" + cid);
-	if (res.empty()) {
-		return url;
-	}
-	if (reader.parse(res, root) && root.isObject()) {
+	if (!res.empty() && reader.parse(res, root) && root.isObject()) {
 		if (root["code"].asInt() == 0) {
 			JsonValue data = root["data"];
-			if (ConfigData.danmakuEnable) {
-				JsonValue subs;
-				subs = root["data"]["subtitle"]["subtitles"];
-				if (subs.isArray()) {
-					for (int i = 0; i < subs.size(); i++) {
-						JsonValue sub = subs[i];
-						dictionary dic;
-						dic["name"] = "【字幕】" + sub["lan_doc"].asString();
-						if (sub["subtitle_url"].asString().find("http") == 0) {
-							dic["url"] = ConfigData.subtitleUrl + sub["subtitle_url"].asString();
-						} else {
-							dic["url"] = ConfigData.subtitleUrl + "http:" + sub["subtitle_url"].asString();
-						}
-						subtitle.insertLast(dic);
-					}
-				}
-				if (!subtitle.empty()) {
-					MetaData["subtitle"] = subtitle;
-				}
-			}
+			subs = data["subtitle"]["subtitles"];
 			JsonValue points = data["view_points"];
 			if (points.isArray()) {
 				array<dictionary> chapt;
@@ -478,8 +533,6 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 					MetaData["chapter"] = chapt;
 				}
 			}
-		} else {
-			return url;
 		}
 	}
 	status = 3;
@@ -641,6 +694,9 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 		} else {
 			return url;
 		}
+	}
+	if (ConfigData.danmakuEnable && !url.empty() && !cid.empty()) {
+		addVideoSubtitles(MetaData, cid, title, subs);
 	}
 	if (!title.empty()) {
 		log("title", title);
@@ -1836,20 +1892,31 @@ JsonValue getRoomInitResFromHtml(string roomPath) {
 	return roomInitRes;
 }
 
+void startLiveDanmaku(int room_id, const string &in title) {
+	string helper = bilibiliSubtitleHelper();
+	if (!HostFileExist(helper)) {
+		log("找不到直播弹幕辅助程序");
+		return;
+	}
+	string args = "-spawn -room=" + room_id +
+		" -title=" + HostUrlEncode(title) + danmakuStyleArgs();
+	HostExecuteProgram(helper, args);
+}
+
 string Live(string id, const string &in path, dictionary &MetaData, array<dictionary> &QualityList) {
 	string url = "";
-	int room_id = 0;
+	string liveTitle;
+	int room_id = parseInt(id);
 	int qn = 30000;
 	string res = post("https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=" + id);
 	JsonReader Reader;
 	JsonValue Root;
-	if (Reader.parse(res, Root) && Root.isObject()) {
-		if (Root["code"].asInt() != 0) {
-			return "";
-		}
+	// 房间资料请求失败不代表直播不可播放，播放接口也接受短号。
+	if (Reader.parse(res, Root) && Root.isObject() && Root["code"].asInt() == 0) {
 		JsonValue data = Root["data"]["room_info"];
 		string author = Root["data"]["anchor_info"]["base_info"]["uname"].asString();
-		MetaData["title"] = data["title"].asString();
+		liveTitle = data["title"].asString();
+		MetaData["title"] = liveTitle;
 
 		string desc = data["description"].asString();
 		if (desc.empty()) {
@@ -1859,7 +1926,9 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 		MetaData["content"] = data["area_name"].asString() + " | " + desc;
 		MetaData["webUrl"] = makeWebUrl(path);
 		MetaData["thumbnail"] = data["cover"].asString();
-		room_id = data["room_id"].asInt();
+		if (data["room_id"].asInt() > 0) {
+			room_id = data["room_id"].asInt();
+		}
 	}
 	log("room_id: " + room_id);
 	status = 3;
@@ -1867,6 +1936,9 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 	bool fallback = false;
 	// playurl 接口解析成功且 code 为 0 时走正常逻辑；否则跳过，留待末尾 HTML 兜底
 	if (Reader.parse(res, Root) && Root.isObject() && Root["code"].asInt() == 0) {
+		if (Root["data"]["room_id"].asInt() > 0) {
+			room_id = Root["data"]["room_id"].asInt();
+		}
 		url = getLiveV2StreamUrl(Root)[0];
 
         // API 未能解析到直播流时，兜底从直播页全局变量 __NEPTUNE_IS_MY_WAIFU__ 中解析。
@@ -1943,6 +2015,17 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 		}
 	}
 	log("live_url: " + url);
+	if (!url.empty()) {
+		log("set referer: ");
+		HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
+		if (ConfigData.danmakuEnable && @MetaData !is null) {
+			if (liveTitle.Trim().empty()) {
+				liveTitle = "Bilibili 直播 " + id;
+				MetaData["title"] = liveTitle;
+			}
+			startLiveDanmaku(room_id, liveTitle.Trim());
+		}
+	}
 
 	return url;
 }
@@ -1972,7 +2055,11 @@ bool PlaylistCheck(const string &in path) {
 	if (path.find("bilibili.com") < 0) {
 		return false;
 	}
-	if (!parseBVId(path).empty() || !parseAVId(path).empty()) {
+	if (!parseBVId(path).empty()) {
+		// Let PlayitemParse honor a specific part rather than opening the full list at P1.
+		return parse(path, "cid").empty() && parseInt(parse(path, "p", "1")) <= 1;
+	}
+	if (!parseAVId(path).empty()) {
 		return true;
 	}
 	if (path.find("search.bilibili.com") >= 0) {
