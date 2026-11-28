@@ -118,18 +118,8 @@ class Config {
 	string fullConfig;
 	string cookie;
 	int uid = 0;
-	bool danmakuEnable = true;
-	string danmakuServer;
-	string danmakuFont;
-	float danmakuFontSize = 30.0;
-	float danmakuOpacity = 0.8;
-	float danmakuDisplayArea = 0.8;
-	float danmakuStayTime = 15.0;
 	bool showRecommendedVideos = true;
 	bool debug = false;
-
-	string danmakuUrl;
-	string subtitleUrl;
 
 	int maxliveroom = 200;
 };
@@ -153,39 +143,11 @@ Config ReadConfigFile(string file) {
 		if (root["maxliveroom"].isNumeric()) {
 			config.maxliveroom = root["maxliveroom"].asInt();
 		}
-		if (root["danmaku"].isObject()) {
-			JsonValue danmaku = root["danmaku"];
-			if (danmaku["enable"].isBool()) {
-				config.danmakuEnable = danmaku["enable"].asBool();
-			}
-			if (danmaku["server"].isString() && !danmaku["server"].asString().empty()) {
-				config.danmakuServer = danmaku["server"].asString();
-			}
-			if (danmaku["font"].isString()) {
-				config.danmakuFont = danmaku["font"].asString();
-			}
-			if (danmaku["fontSize"].isNumeric()) {
-				config.danmakuFontSize = danmaku["fontSize"].asFloat();
-			}
-			if (danmaku["opacity"].isNumeric()) {
-				config.danmakuOpacity = danmaku["opacity"].asFloat();
-			}
-			if (danmaku["displayArea"].isNumeric()) {
-				config.danmakuDisplayArea = danmaku["displayArea"].asFloat();
-			}
-			if (danmaku["stayTime"].isNumeric()) {
-				config.danmakuStayTime = danmaku["stayTime"].asFloat();
-			}
-		}
 		if (root["showRecommendedVideos"].isBool()) {
 			config.showRecommendedVideos = root["showRecommendedVideos"].asBool();
 		}
 		if (root["debug"].isBool()) {
 			config.debug = root["debug"].asBool();
-		}
-		if (!config.danmakuServer.empty()) {
-			config.danmakuUrl = config.danmakuServer +  "/subtitle?font=" + HostUrlEncode(config.danmakuFont) + "&font_size=" + config.danmakuFontSize + "&alpha=" + config.danmakuOpacity + "&display_area=" + config.danmakuDisplayArea + "&duration_marquee=" + config.danmakuStayTime + "&duration_still=" + config.danmakuStayTime + "&cid=";
-			config.subtitleUrl = config.danmakuServer + "/subtitle?url=";
 		}
 	}
 	return config;
@@ -382,18 +344,12 @@ string bilibiliSubtitleHelper() {
 	return HostGetExecuteFolder() + "\\Extension\\Media\\PlayParse\\BilibiliLiveDanmaku.exe";
 }
 
-string danmakuStyleArgs() {
-	return " -font=" + HostUrlEncode(ConfigData.danmakuFont) +
-		" -size=" + ConfigData.danmakuFontSize + " -opacity=" + ConfigData.danmakuOpacity +
-		" -area=" + ConfigData.danmakuDisplayArea + " -stay=" + ConfigData.danmakuStayTime;
-}
-
-bool addLocalVideoSubtitles(dictionary &MetaData, const string &in cid, const string &in title, JsonValue &in subs) {
+void addVideoSubtitles(dictionary &MetaData, const string &in cid, const string &in title, JsonValue &in subs) {
 	string helper = bilibiliSubtitleHelper();
 	if (!HostFileExist(helper)) {
-		return false;
+		return;
 	}
-	string args = "-vod -cid=" + cid + danmakuStyleArgs();
+	string args = "-vod -cid=" + cid;
 	array<dictionary> tracks;
 	dictionary danmaku;
 	danmaku["name"] = "【弹幕】" + title;
@@ -418,42 +374,11 @@ bool addLocalVideoSubtitles(dictionary &MetaData, const string &in cid, const st
 	}
 	string base = HostExecuteProgram(helper, args);
 	if (base.find("http://127.0.0.1:") != 0) {
-		return false;
+		return;
 	}
 	tracks[0]["url"] = base + "danmaku.ass";
 	for (uint i = 1; i < tracks.size(); i++) {
 		tracks[i]["url"] = base + (i - 1) + ".srt";
-	}
-	MetaData["subtitle"] = tracks;
-	return true;
-}
-
-void addVideoSubtitles(dictionary &MetaData, const string &in cid, const string &in title, JsonValue &in subs) {
-	if (addLocalVideoSubtitles(MetaData, cid, title, subs) || ConfigData.danmakuUrl.empty()) {
-		return;
-	}
-	// A script-only installation still uses its configured remote converter.
-	array<dictionary> tracks;
-	dictionary danmaku;
-	danmaku["name"] = "【弹幕】" + title;
-	danmaku["url"] = ConfigData.danmakuUrl + cid;
-	tracks.insertLast(danmaku);
-	if (subs.isArray()) {
-		for (int i = 0; i < subs.size(); i++) {
-			JsonValue sub = subs[i];
-			string source = sub["subtitle_url"].asString();
-			if (source.find("//") == 0) {
-				source = "http:" + source;
-			}
-			if (source.find("http://") != 0 && source.find("https://") != 0) {
-				continue;
-			}
-			dictionary track;
-			track["name"] = "【字幕】" + sub["lan_doc"].asString();
-			track["langCode"] = sub["lan"].asString();
-			track["url"] = ConfigData.subtitleUrl + source;
-			tracks.insertLast(track);
-		}
 	}
 	MetaData["subtitle"] = tracks;
 }
@@ -695,7 +620,7 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 			return url;
 		}
 	}
-	if (ConfigData.danmakuEnable && !url.empty() && !cid.empty()) {
+	if (!url.empty() && !cid.empty()) {
 		addVideoSubtitles(MetaData, cid, title, subs);
 	}
 	if (!title.empty()) {
@@ -1899,7 +1824,7 @@ void startLiveDanmaku(int room_id, const string &in title) {
 		return;
 	}
 	string args = "-spawn -room=" + room_id +
-		" -title=" + HostUrlEncode(title) + danmakuStyleArgs();
+		" -title=" + HostUrlEncode(title);
 	HostExecuteProgram(helper, args);
 }
 
@@ -2018,7 +1943,7 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 	if (!url.empty()) {
 		log("set referer: ");
 		HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
-		if (ConfigData.danmakuEnable && @MetaData !is null) {
+		if (@MetaData !is null) {
 			if (liveTitle.Trim().empty()) {
 				liveTitle = "Bilibili 直播 " + id;
 				MetaData["title"] = liveTitle;

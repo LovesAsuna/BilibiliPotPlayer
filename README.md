@@ -4,11 +4,13 @@
 
 ## 安装插件
 
-[下载项目](https://github.com/chen310/BilibiliPotPlayer/archive/refs/heads/master.zip)
+在 GitHub 仓库页选择 **Code → Download ZIP**，下载当前分支。
 
 将项目 `Media/PlayParse` 路径下的 `MediaPlayParse - Bilibili.as`、`MediaPlayParse - Bilibili.ico` 和 `Bilibili_Config.json` 三个文件复制到 `{PotPlayer 安装路径}\Extension\Media\PlayParse` 文件夹下。
 
 `MediaPlayParse - Bilibili.as` 提供了解析 `Bilibili` 链接的功能。
+
+**直播弹幕、点播弹幕和对白字幕需要额外安装 [potplayer-live-danmaku](https://github.com/LovesAsuna/potplayer-live-danmaku#构建与安装)。** 按该仓库说明构建 `BilibiliLiveDanmaku.exe`，将它放在 `MediaPlayParse - Bilibili.as` 同目录下，然后重启 PotPlayer。不安装辅助程序仍可播放音视频，但不会加载这些弹幕和字幕轨。无需设置 `danmaku`，也不使用远程转换服务。
 
 将项目 `Media/UrlList` 路径下的 `MediaUrlList - Bilibili.as` 和 `MediaUrlList - Bilibili.ico` 两个文件复制到 `{PotPlayer 安装路径}\Extension\Media\UrlList` 文件夹下。
 
@@ -35,6 +37,10 @@
 ### 播放视频/直播
 
 将 Bilibili 链接拖到 PotPlayer，或者按 <kbd>ctrl</kbd> + <kbd>U</kbd> 粘贴 Bilibili 链接即可播放。可参考[视频](https://www.bilibili.com/video/BV1mM41177kT)
+
+### 弹幕与对白字幕
+
+安装辅助程序后，普通视频按 <kbd>L</kbd> 切换弹幕和 B 站提供的对白字幕轨。打开直播间时，实时弹幕会直接显示在画面上。
 
 ### 搜索
 
