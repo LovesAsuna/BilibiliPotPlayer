@@ -22,6 +22,8 @@
 // bool PlaylistCheck(const string &in)					-> check playlist
 // array<dictionary> PlaylistParse(const string &in)	-> parse playlist
 
+const string BILIBILI_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.115 Safari/537.36";
+
 Config ConfigData;
 uint lastCookieCheck = 0;
 uint cookieCheckInterval = 0;
@@ -281,13 +283,12 @@ void refreshCookieIfNeeded() {
 
 string post(string url, string data="") {
 	refreshCookieIfNeeded();
-	string UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.115 Safari/537.36";
 	string Headers = "Referer: https://www.bilibili.com\r\n";
 	if (!ConfigData.cookie.empty()) {
 		Headers += "Cookie: " + ConfigData.cookie + "\r\n";
 	}
 	log("request", url);
-	return HostUrlGetStringWithAPI(url, UserAgent, Headers, data, true);
+	return HostUrlGetStringWithAPI(url, BILIBILI_USER_AGENT, Headers, data, true);
 }
 
 string apiPost(string api, string data="") {
@@ -1698,22 +1699,22 @@ string Audio(const string &in path, dictionary &MetaData, array<dictionary> &Qua
 }
 
 string makeLiveV2PlayUrl(int room_id, int qn) {
-	return "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=" + room_id + "&qn=" + qn + "&protocol=0&format=0&codec=0,1";
+	return "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=" + room_id + "&qn=" + qn + "&protocol=0,1&format=0,2&codec=0,1";
 }
 
-array<JsonValue> getLiveV2Codecs(JsonValue root) {
+array<JsonValue> getLiveV2Codecs(JsonValue root, bool hls) {
 	array<JsonValue> result;
 	if (!root.isObject() || root["code"].asInt() != 0) {
 		return result;
 	}
 	JsonValue streams = root["data"]["playurl_info"]["playurl"]["stream"];
 	for (int i = 0; streams.isArray() && i < streams.size(); i++) {
-		if (streams[i]["protocol_name"].asString() != "http_stream") {
+		if (streams[i]["protocol_name"].asString() != (hls ? "http_hls" : "http_stream")) {
 			continue;
 		}
 		JsonValue formats = streams[i]["format"];
 		for (int j = 0; formats.isArray() && j < formats.size(); j++) {
-			if (formats[j]["format_name"].asString() != "flv") {
+			if (formats[j]["format_name"].asString() != (hls ? "fmp4" : "flv")) {
 				continue;
 			}
 			JsonValue codecs = formats[j]["codec"];
@@ -1765,6 +1766,21 @@ array<string> getLiveV2StreamUrls(const array<JsonValue> &in codecs, int request
 		}
 	}
 	return selected;
+}
+
+array<string> getLiveV2Urls(JsonValue root, int qn, array<JsonValue> &out codecs) {
+	codecs = getLiveV2Codecs(root, false);
+	array<string> urls = getLiveV2StreamUrls(codecs, qn);
+	if (urls.empty()) {
+		codecs = getLiveV2Codecs(root, true);
+		urls = getLiveV2StreamUrls(codecs, qn);
+	}
+	return urls;
+}
+
+void setLiveV2PlaybackHeaders(const string &in url) {
+	HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
+	HostSetUrlUserAgentHTTP(url, BILIBILI_USER_AGENT);
 }
 
 array<int> getLiveV2AcceptQn(const array<JsonValue> &in codecs) {
@@ -1949,15 +1965,14 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 			room_id = resolvedRoom;
 		}
 	}
-	array<JsonValue> codecs = getLiveV2Codecs(playRoot);
-	array<string> defaultUrls = getLiveV2StreamUrls(codecs, requestedQn);
+	array<JsonValue> codecs;
+	array<string> defaultUrls = getLiveV2Urls(playRoot, requestedQn, codecs);
 	bool fallback = defaultUrls.empty();
 	if (fallback) {
 		log("live api data is not ready, try get from html");
 		string roomPath = "https://live.bilibili.com/" + (room_id > 0 ? "" + room_id : id);
 		playRoot = getRoomInitResFromHtml(roomPath);
-		codecs = getLiveV2Codecs(playRoot);
-		defaultUrls = getLiveV2StreamUrls(codecs, requestedQn);
+		defaultUrls = getLiveV2Urls(playRoot, requestedQn, codecs);
 		if (!defaultUrls.empty() && playRoot["data"]["room_id"].asInt() > 0) {
 			room_id = playRoot["data"]["room_id"].asInt();
 		}
@@ -1965,7 +1980,9 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 
 	if (!defaultUrls.empty()) {
 		url = defaultUrls[0];
-		HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
+		for (uint i = 0; i < defaultUrls.size(); i++) {
+			setLiveV2PlaybackHeaders(defaultUrls[i]);
+		}
 		if (@QualityList !is null && requestedQn == 0) {
 			JsonValue qualities = playRoot["data"]["playurl_info"]["playurl"]["g_qn_desc"];
 			array<int> qns = getLiveV2AcceptQn(codecs);
@@ -1975,7 +1992,8 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 				if (urls.empty() && !fallback) {
 					JsonValue qualityRoot;
 					if (Reader.parse(post(makeLiveV2PlayUrl(room_id, qn)), qualityRoot)) {
-						urls = getLiveV2StreamUrls(getLiveV2Codecs(qualityRoot), qn);
+						array<JsonValue> qualityCodecs;
+						urls = getLiveV2Urls(qualityRoot, qn, qualityCodecs);
 					}
 				}
 				if (urls.empty()) {
@@ -1989,7 +2007,7 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 					item["quality"] = label;
 					item["qualityDetail"] = label;
 					item["itag"] = getItag(qn) + (j == 0 ? 0 : 20);
-					HostSetUrlRefererHTTP(urls[j], "https://www.bilibili.com");
+					setLiveV2PlaybackHeaders(urls[j]);
 					QualityList.insertLast(item);
 				}
 			}
