@@ -1,6 +1,8 @@
 {
 	// 填写账号 Cookie
 	"cookie": "",
+	// 可选：同一次网页登录的 Local Storage 值 ac_time_value；留空不自动续期
+	"refresh_token": "",
 	"maxliveroom": 200,
 	// 播放单个视频时是否显示推荐的视频
 	"showRecommendedVideos": true,

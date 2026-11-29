@@ -23,6 +23,9 @@
 // array<dictionary> PlaylistParse(const string &in)	-> parse playlist
 
 Config ConfigData;
+uint lastCookieCheck = 0;
+uint cookieCheckInterval = 0;
+string cookieRefreshNote;
 
 void OnInitialize() {
 	HostSetUrlHeaderHTTP("bilivideo.com", "Referer: https://www.bilibili.com\r\n");
@@ -81,7 +84,7 @@ string ServerCheck(string User, string Pass) {
 	string res = post("https://api.bilibili.com/x/web-interface/nav");
 	if (reader.parse(res, root) && root.isObject()) {
 		if (root["code"].asInt() != 0) {
-			return "无法获取用户信息";
+			return cookieRefreshNote.empty() ? "无法获取用户信息" : cookieRefreshNote;
 		}
 		JsonValue data = root["data"];
 		if (data.isObject()) {
@@ -90,6 +93,9 @@ string ServerCheck(string User, string Pass) {
 			info += "等级: " + data["level_info"]["current_level"].asString() + "\n";
 			info += "硬币: " + data["money"].asFloat() + "\n";
 		}
+	}
+	if (!cookieRefreshNote.empty()) {
+		info += "\n" + cookieRefreshNote;
 	}
 	return info;
 }
@@ -102,7 +108,13 @@ string ServerLogin(string User, string Pass)
 	if (!isFileExists(User)) {
 		return "配置文件不存在";
 	}
-	ConfigData = ReadConfigFile(User);
+	Config config = ReadConfigFile(User);
+	if (config.path.empty()) {
+		return "无法读取配置文件，请检查 JSON 格式";
+	}
+	ConfigData = config;
+	cookieCheckInterval = 0;
+	cookieRefreshNote = "";
 	if (ConfigData.debug) {
 		HostOpenConsole();
 	}
@@ -111,12 +123,13 @@ string ServerLogin(string User, string Pass)
 }
 
 bool isFileExists(string path) {
-	return HostFileOpen(path) > 0;
+	return HostFileExist(path);
 }
 
 class Config {
-	string fullConfig;
+	string path;
 	string cookie;
+	bool autoRefreshCookie = false;
 	int uid = 0;
 	bool danmakuEnable = true;
 	string danmakuFont;
@@ -132,16 +145,23 @@ class Config {
 
 Config ReadConfigFile(string file) {
 	Config config;
-	config.fullConfig = HostFileRead(HostFileOpen(file), 10000);
+	uintptr handle = HostFileOpen(file);
+	if (handle == 0) {
+		return config;
+	}
+	string contents = HostFileRead(handle, 10000);
+	HostFileClose(handle);
 	JsonReader reader;
 	JsonValue root;
-	if (reader.parse(config.fullConfig, root) && root.isObject()) {
+	if (reader.parse(contents, root) && root.isObject()) {
+		config.path = file;
+		config.autoRefreshCookie = root["refresh_token"].isString() && !root["refresh_token"].asString().Trim().empty();
 		if (root["cookie"].isString() && !root["cookie"].asString().empty()) {
 			config.cookie = root["cookie"].asString();
 			array<string> cookies = config.cookie.split(";");
 			for (uint i=0; i < cookies.length(); i++) {
-				if (cookies[i].find("DedeUserID=") >= 0) {
-					ConfigData.uid = parseInt(cookies[i].split("=")[1]);
+				if (cookies[i].Trim().find("DedeUserID=") == 0) {
+					config.uid = parseInt(cookies[i].split("=")[1]);
 					break;
 				}
 			}
@@ -218,7 +238,49 @@ void log(string item, int info) {
 	log(item + ": " + info);
 }
 
+void refreshCookieIfNeeded() {
+	if (!ConfigData.autoRefreshCookie || ConfigData.cookie.empty()) {
+		return;
+	}
+	uint now = HostGetTickCount();
+	if (now - lastCookieCheck < cookieCheckInterval) {
+		return;
+	}
+	lastCookieCheck = now;
+	cookieCheckInterval = 1800000; // retry errors after 30 minutes
+	string helper = HostGetExecuteFolder() + "\\Extension\\Media\\PlayParse\\BilibiliCookieRefresh.exe";
+	if (!HostFileExist(helper)) {
+		cookieRefreshNote = "未安装 BilibiliCookieRefresh.exe，继续使用已有 Cookie。";
+		log(cookieRefreshNote);
+		return;
+	}
+	HostIncTimeOut(15000);
+	string result = HostExecuteProgram(helper, HostUrlEncode(ConfigData.path));
+	result = result.Trim();
+	if (result == "written" || result == "unchanged" || result == "written-unconfirmed" || result == "disabled") {
+		Config reloaded = ReadConfigFile(ConfigData.path);
+		if (!reloaded.path.empty() && !reloaded.cookie.empty()) {
+			ConfigData = reloaded;
+		}
+		cookieCheckInterval = 21600000; // recheck only on request, at most every six hours
+		cookieRefreshNote = result == "written-unconfirmed" ? "新 Cookie 已保存，但 B 站未确认本次续期。" : "";
+	} else if (result == "login-needed") {
+		cookieRefreshNote = "B 站 Cookie 无法续期，请使用同一登录会话中的新 Cookie 和 refresh_token。";
+	} else if (result == "config-error") {
+		cookieRefreshNote = "Cookie 自动续期未写回，请检查配置格式、文件占用和写入权限。";
+	} else if (result == "busy") {
+		cookieCheckInterval = 10000;
+		cookieRefreshNote = "";
+	} else {
+		cookieRefreshNote = "Cookie 自动续期暂未完成，将继续使用已有 Cookie。";
+	}
+	if (!cookieRefreshNote.empty()) {
+		log(cookieRefreshNote);
+	}
+}
+
 string post(string url, string data="") {
+	refreshCookieIfNeeded();
 	string UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_12_5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3071.115 Safari/537.36";
 	string Headers = "Referer: https://www.bilibili.com\r\n";
 	if (!ConfigData.cookie.empty()) {
