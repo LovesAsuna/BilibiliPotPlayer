@@ -4,5 +4,13 @@
 	"maxliveroom": 200,
 	// 播放单个视频时是否显示推荐的视频
 	"showRecommendedVideos": true,
+	"danmaku": {
+		"enable": true,
+		"font": "",
+		"fontSize": 30,
+		"opacity": 0.8,
+		"displayArea": 0.8,
+		"stayTime": 15
+	},
 	"debug": false
 }

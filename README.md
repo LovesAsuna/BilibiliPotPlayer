@@ -10,7 +10,7 @@
 
 `MediaPlayParse - Bilibili.as` 提供了解析 `Bilibili` 链接的功能。
 
-**直播弹幕、点播弹幕和对白字幕需要额外安装 [potplayer-live-danmaku](https://github.com/LovesAsuna/potplayer-live-danmaku#构建与安装)。** 按该仓库说明构建 `BilibiliLiveDanmaku.exe`，将它放在 `MediaPlayParse - Bilibili.as` 同目录下，然后重启 PotPlayer。不安装辅助程序仍可播放音视频，但不会加载这些弹幕和字幕轨。无需设置 `danmaku`，也不使用远程转换服务。
+**直播弹幕、点播弹幕和对白字幕需要额外安装 [potplayer-live-danmaku](https://github.com/LovesAsuna/potplayer-live-danmaku#构建与安装)。** 按该仓库说明构建 `BilibiliLiveDanmaku.exe`，将它放在 `MediaPlayParse - Bilibili.as` 同目录下，然后重启 PotPlayer。不安装辅助程序仍可播放音视频，但不会加载这些弹幕和字幕轨。`danmaku` 里的样式设置可选，不需要配置 `server`，也不使用远程转换服务。
 
 将项目 `Media/UrlList` 路径下的 `MediaUrlList - Bilibili.as` 和 `MediaUrlList - Bilibili.ico` 两个文件复制到 `{PotPlayer 安装路径}\Extension\Media\UrlList` 文件夹下。
 
@@ -43,6 +43,14 @@
 ### 弹幕与对白字幕
 
 安装辅助程序后，普通视频按 <kbd>L</kbd> 切换弹幕和 B 站提供的对白字幕轨。打开直播间时，实时弹幕会直接显示在画面上。
+
+在 `Bilibili_Config.json` 的 `danmaku` 中调整直播和点播弹幕的样式：
+
+- `stayTime`：滚动弹幕横穿画面的秒数，默认 `15`（可设 `4`–`30`），越小越快。
+- `displayArea`：用于分配弹幕行的画面高度比例，默认 `0.8`（可设 `0.1`–`0.95`）。例如 `0.3333` 约为画面上方三分之一；点播底部固定弹幕仍从底部开始排列。
+- `font`、`fontSize`、`opacity`：字体、字号和不透明度。`font` 留空使用默认字体。
+
+不配置 `danmaku` 时使用默认值。将 `enable` 设为 `false` 会停用辅助程序加载的直播弹幕、点播弹幕和对白字幕。修改配置后重启 PotPlayer。
 
 ### 搜索
 
