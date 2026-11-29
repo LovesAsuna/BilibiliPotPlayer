@@ -1603,134 +1603,123 @@ string Audio(const string &in path, dictionary &MetaData, array<dictionary> &Qua
 }
 
 string makeLiveV2PlayUrl(int room_id, int qn) {
-	return "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=" + room_id + "&qn=" + qn + "&protocol=0&format=0&codec=1";
+	return "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=" + room_id + "&qn=" + qn + "&protocol=0&format=0&codec=0,1";
 }
 
-// 按 v2 返回的 url_info 拼接完整播放地址，包含多个主要和备用地址。
-array<string> makeLiveV2StreamUrls(JsonValue codec) {
-	string baseUrl = codec["base_url"].asString();
-	JsonValue urlInfo = codec["url_info"];
-	if (baseUrl.empty() || !urlInfo.isArray()) {
-		return {""};
+array<JsonValue> getLiveV2Codecs(JsonValue root) {
+	array<JsonValue> result;
+	if (!root.isObject() || root["code"].asInt() != 0) {
+		return result;
 	}
-	array<string> urls;
-	for (int k = 0; k < urlInfo.size(); k++) {
-	    string host = urlInfo[k]["host"].asString();
-	    string extra = urlInfo[k]["extra"].asString();
-		if (!host.empty() && !extra.empty()) {
-    		urls.insertLast(host + baseUrl + extra);
-    	}
-	}
-	return urls;
-}
-
-// v2 请求已通过 protocol=0&format=0&codec=? 限定到 HTTP-FLV 和指定的编码格式，这里只接受匹配的节点。
-array<string> getLiveV2StreamUrl(JsonValue root, array<string> targetCodecs={"hevc", "avc"}) {
 	JsonValue streams = root["data"]["playurl_info"]["playurl"]["stream"];
-	if (!streams.isArray()) {
-		return {""};
-	}
-	for (int i = 0; i < streams.size(); i++) {
+	for (int i = 0; streams.isArray() && i < streams.size(); i++) {
 		if (streams[i]["protocol_name"].asString() != "http_stream") {
 			continue;
 		}
 		JsonValue formats = streams[i]["format"];
-		if (!formats.isArray()) {
-			continue;
-		}
-		for (int j = 0; j < formats.size(); j++) {
+		for (int j = 0; formats.isArray() && j < formats.size(); j++) {
 			if (formats[j]["format_name"].asString() != "flv") {
 				continue;
 			}
 			JsonValue codecs = formats[j]["codec"];
-			if (!codecs.isArray()) {
-				continue;
-			}
-			for (int k = 0; k < codecs.size(); k++) {
-			    for (int j = 0; j < targetCodecs.size(); j++) {
-    				if (codecs[k]["codec_name"].asString() == targetCodecs[j]) {
-    					return makeLiveV2StreamUrls(codecs[k]);
-    				}
-    			}
+			for (int k = 0; codecs.isArray() && k < codecs.size(); k++) {
+				string name = codecs[k]["codec_name"].asString();
+				if (name == "avc" || name == "hevc") {
+					result.insertLast(codecs[k]);
+				}
 			}
 		}
 	}
-	return {""};
+	return result;
 }
 
-int getLiveV2CurrentQn(JsonValue root, array<string> targetCodecs={"hevc", "avc"}) {
-	JsonValue streams = root["data"]["playurl_info"]["playurl"]["stream"];
-	if (!streams.isArray()) {
-		return 0;
-	}
-	for (int i = 0; i < streams.size(); i++) {
-		if (streams[i]["protocol_name"].asString() != "http_stream") {
+// 默认使用实际返回的最高档，同档优先 HEVC；指定档位时拒绝接口降档。
+array<string> getLiveV2StreamUrls(const array<JsonValue> &in codecs, int requestedQn) {
+	array<string> selected;
+	int selectedQn = 0;
+	bool selectedHevc = false;
+	for (uint i = 0; i < codecs.size(); i++) {
+		JsonValue codec = codecs[i];
+		int qn = codec["current_qn"].asInt();
+		bool hevc = codec["codec_name"].asString() == "hevc";
+		if (qn <= 0 || (requestedQn > 0 && qn != requestedQn) || qn < selectedQn) {
 			continue;
 		}
-		JsonValue formats = streams[i]["format"];
-		if (!formats.isArray()) {
+		if (qn == selectedQn && (selectedHevc || !hevc)) {
 			continue;
 		}
-		for (int j = 0; j < formats.size(); j++) {
-			if (formats[j]["format_name"].asString() != "flv") {
-				continue;
-			}
-			JsonValue codecs = formats[j]["codec"];
-			if (!codecs.isArray()) {
-				continue;
-			}
-			for (int k = 0; k < codecs.size(); k++) {
-			    for (int j = 0; j < targetCodecs.size(); j++) {
-    				if (codecs[k]["codec_name"].asString() == targetCodecs[j]) {
-                        int qn = codecs[k]["current_qn"].asInt();
-    					return qn;
-    				}
-     			}
+		string baseUrl = codec["base_url"].asString();
+		if (baseUrl.empty()) {
+			continue;
+		}
+		array<string> urls;
+		JsonValue urlInfo = codec["url_info"];
+		for (int j = 0; urlInfo.isArray() && j < urlInfo.size() && urls.size() < 2; j++) {
+			string host = urlInfo[j]["host"].asString();
+			if (!host.empty()) {
+				string url = host + baseUrl + urlInfo[j]["extra"].asString();
+				if (urls.find(url) < 0) {
+					urls.insertLast(url);
+				}
 			}
 		}
+		if (!urls.empty()) {
+			selected = urls;
+			selectedQn = qn;
+			selectedHevc = hevc;
+		}
 	}
-	return 0;
+	return selected;
 }
 
-array<int> getLiveV2AcceptQn(JsonValue root, array<string> targetCodecs={"hevc", "avc"}) {
+array<int> getLiveV2AcceptQn(const array<JsonValue> &in codecs) {
 	array<int> qns;
-	JsonValue streams = root["data"]["playurl_info"]["playurl"]["stream"];
-	if (!streams.isArray()) {
-		return qns;
-	}
-	for (int i = 0; i < streams.size(); i++) {
-		if (streams[i]["protocol_name"].asString() != "http_stream") {
-			continue;
+	for (uint i = 0; i < codecs.size(); i++) {
+		JsonValue codec = codecs[i];
+		int currentQn = codec["current_qn"].asInt();
+		if (currentQn > 0 && qns.find(currentQn) < 0) {
+			qns.insertLast(currentQn);
 		}
-		JsonValue formats = streams[i]["format"];
-		if (!formats.isArray()) {
-			continue;
-		}
-		for (int j = 0; j < formats.size(); j++) {
-			if (formats[j]["format_name"].asString() != "flv") {
-				continue;
-			}
-			JsonValue codecs = formats[j]["codec"];
-			if (!codecs.isArray()) {
-				continue;
-			}
-			for (int k = 0; k < codecs.size(); k++) {
-			    for (int j = 0; j < targetCodecs.size(); j++) {
-    				if (codecs[k]["codec_name"].asString() == targetCodecs[j]) {
-       					JsonValue acceptQn = codecs[k]["accept_qn"];
-        				if (!acceptQn.isArray()) {
-       				    	return qns;
-        				}
-        				for (int l = 0; l < acceptQn.size(); l++) {
-       				    	qns.insertLast(acceptQn[l].asInt());
-        				}
-         			    return qns;
-    				}
-     			}
+		JsonValue accepted = codec["accept_qn"];
+		for (int j = 0; accepted.isArray() && j < accepted.size(); j++) {
+			int qn = accepted[j].asInt();
+			if (qn > 0 && qns.find(qn) < 0) {
+				qns.insertLast(qn);
 			}
 		}
 	}
+	qns.sortDesc();
 	return qns;
+}
+
+string getLiveV2QualityDesc(JsonValue qualities, int qn) {
+	string shortDesc;
+	for (int i = 0; qualities.isArray() && i < qualities.size(); i++) {
+		if (qualities[i]["qn"].asInt() != qn || qualities[i]["eotf"].asInt() > 0) {
+			continue;
+		}
+		JsonValue detail = qualities[i]["media_base_desc"]["detail_desc"];
+		string desc = detail["desc"].asString();
+		if (!desc.empty()) {
+			JsonValue tags = detail["tag"];
+			array<string> labels;
+			for (int j = 0; tags.isArray() && j < tags.size(); j++) {
+				string tag = tags[j].asString();
+				if (!tag.empty() && labels.find(tag) < 0) {
+					desc += (labels.empty() ? "（" : "、") + tag;
+					labels.insertLast(tag);
+				}
+			}
+			if (!labels.empty()) {
+				desc += "）";
+			}
+			return desc;
+		}
+		if (shortDesc.empty()) {
+			shortDesc = qualities[i]["desc"].asString();
+		}
+	}
+	return shortDesc.empty() ? "清晰度 " + qn : shortDesc;
 }
 
 // 兜底方案：API 取不到直播流时，直接抓取直播页 HTML，
@@ -1803,7 +1792,6 @@ JsonValue getRoomInitResFromHtml(string roomPath) {
 	JsonReader reader;
 	if (!(reader.parse(jsonText, root) && root.isObject())) {
 		log("fallback: 全局变量 JSON 解析失败");
-		log("fallback: 捕获的jsonText: " + jsonText);
 		return root;
 	}
 
@@ -1832,7 +1820,6 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 	string url = "";
 	string liveTitle;
 	int room_id = parseInt(id);
-	int qn = 30000;
 	string res = post("https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=" + id);
 	JsonReader Reader;
 	JsonValue Root;
@@ -1857,92 +1844,61 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 	}
 	log("room_id: " + room_id);
 	status = 3;
-	res = post(makeLiveV2PlayUrl(room_id, qn));
-	bool fallback = false;
-	// playurl 接口解析成功且 code 为 0 时走正常逻辑；否则跳过，留待末尾 HTML 兜底
-	if (Reader.parse(res, Root) && Root.isObject() && Root["code"].asInt() == 0) {
-		if (Root["data"]["room_id"].asInt() > 0) {
-			room_id = Root["data"]["room_id"].asInt();
+	// PotPlayer may reselect its preferred quality when reopening the stream.
+	int requestedQn = parseInt(HostRegExpParse(path, "[?&]qn=([1-9][0-9]{0,5})(?:&|#|$)"));
+	res = post(makeLiveV2PlayUrl(room_id, requestedQn > 0 ? requestedQn : 30000));
+	JsonValue playRoot;
+	if (Reader.parse(res, playRoot) && playRoot.isObject() && playRoot["code"].asInt() == 0) {
+		int resolvedRoom = playRoot["data"]["room_id"].asInt();
+		if (resolvedRoom > 0) {
+			room_id = resolvedRoom;
 		}
-		url = getLiveV2StreamUrl(Root)[0];
-
-        // API 未能解析到直播流时，兜底从直播页全局变量 __NEPTUNE_IS_MY_WAIFU__ 中解析。
-    	// 优先用 API 返回的真实长号拼页面地址，长号缺失时回退到 URL 中的原始号 id。
-    	if (url.empty()) {
-            log("live api data is not ready, try get from html");
-    		string roomPath = "https://live.bilibili.com/" + (room_id > 0 ? "" + room_id : id);
-    		log("fallback request", roomPath);
-    		JsonValue fallbackRoot = getRoomInitResFromHtml(roomPath);
-            if (fallbackRoot.isObject() && fallbackRoot["code"].asInt() == 0) {
-                log("successfully fallback");
-                fallback = true;
-                Root = fallbackRoot;
-                url = getLiveV2StreamUrl(fallbackRoot)[0];
-            }
-    	}
-
-
-		qn = getLiveV2CurrentQn(Root);
-		JsonValue qualities = Root["data"]["playurl_info"]["playurl"]["g_qn_desc"];
-		array<int> acceptQn = getLiveV2AcceptQn(Root);
-		for (int i = 0; i < acceptQn.size(); i++) {
-			log("acceptQn: " + acceptQn[i]);
+	}
+	array<JsonValue> codecs = getLiveV2Codecs(playRoot);
+	array<string> defaultUrls = getLiveV2StreamUrls(codecs, requestedQn);
+	bool fallback = defaultUrls.empty();
+	if (fallback) {
+		log("live api data is not ready, try get from html");
+		string roomPath = "https://live.bilibili.com/" + (room_id > 0 ? "" + room_id : id);
+		playRoot = getRoomInitResFromHtml(roomPath);
+		codecs = getLiveV2Codecs(playRoot);
+		defaultUrls = getLiveV2StreamUrls(codecs, requestedQn);
+		if (!defaultUrls.empty() && playRoot["data"]["room_id"].asInt() > 0) {
+			room_id = playRoot["data"]["room_id"].asInt();
 		}
-		if (!url.empty() && @QualityList !is null && qualities.isArray()) {
-		    log("qualities size: " + qualities.size());
-			for (int i = 0; i < qualities.size(); i++) {
-				int quality = qualities[i]["qn"].asInt();
-				string desc = qualities[i]["desc"].asString();
-				int eotf = qualities[i]["eotf"].asInt();
-                string qualityUrl;
-				string backupUrl;
+	}
 
-				if (acceptQn.find(quality) < 0) {
+	if (!defaultUrls.empty()) {
+		url = defaultUrls[0];
+		HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
+		if (@QualityList !is null && requestedQn == 0) {
+			JsonValue qualities = playRoot["data"]["playurl_info"]["playurl"]["g_qn_desc"];
+			array<int> qns = getLiveV2AcceptQn(codecs);
+			for (uint i = 0; i < qns.size(); i++) {
+				int qn = qns[i];
+				array<string> urls = getLiveV2StreamUrls(codecs, qn);
+				if (urls.empty() && !fallback) {
+					JsonValue qualityRoot;
+					if (Reader.parse(post(makeLiveV2PlayUrl(room_id, qn)), qualityRoot)) {
+						urls = getLiveV2StreamUrls(getLiveV2Codecs(qualityRoot), qn);
+					}
+				}
+				if (urls.empty()) {
 					continue;
 				}
-				log("try parse quality: " + quality + ", desc: " + desc + ", eotf: " + eotf);
-				dictionary qualityitem;
-				dictionary qualityitem2;
-				string qualityRes;
-				JsonValue temp;
-				if (fallback) {
-					temp = Root;
-				} else {
-				    qualityRes = post(makeLiveV2PlayUrl(room_id, quality));
-                    Reader.parse(qualityRes, temp);
-				}
-				if (!temp.isObject() || temp["code"].asInt() != 0 || getLiveV2CurrentQn(temp) != quality) {
-				    log("parse quality: " + quality + ", desc: " + desc + ", eotf: " + eotf + " failed: reulst: " + temp.isObject() + ", code: " + temp["code"].asInt() + ", qn: " + getLiveV2CurrentQn(temp));
-   					continue;
-				}
-                log("parse quality: " + quality + ", desc: " + desc + ", eotf: " + eotf + " successfully");
-                array<string> urls = getLiveV2StreamUrl(temp);
-				qualityUrl = urls[0];
-				backupUrl = urls[1];
-				if (qualityUrl.empty()) {
-   					continue;
-				}
-				int itag = getItag(quality);
-				qualityitem["url"] = qualityUrl;
-				qualityitem["quality"] = qualities[i]["desc"].asString() + (eotf > 0 ? " eotf" + eotf : "");
-				qualityitem["qualityDetail"] = qualityitem["quality"];
-				qualityitem["itag"] = itag;
-				QualityList.insertLast(qualityitem);
-
-				if (!backupUrl.empty()) {
-					qualityitem2["url"] = backupUrl;
-					qualityitem2["quality"] =  "- " + qualities[i]["desc"].asString() + (eotf > 0 ? " eotf" + eotf : "") + " 备份";
-					qualityitem2["qualityDetail"] = qualityitem2["quality"];
-					qualityitem2["itag"] = itag + 20;
-					QualityList.insertLast(qualityitem2);
+				string desc = getLiveV2QualityDesc(qualities, qn);
+				for (uint j = 0; j < urls.size(); j++) {
+					string label = j == 0 ? desc : "- " + desc + " 备份";
+					dictionary item;
+					item["url"] = urls[j];
+					item["quality"] = label;
+					item["qualityDetail"] = label;
+					item["itag"] = getItag(qn) + (j == 0 ? 0 : 20);
+					HostSetUrlRefererHTTP(urls[j], "https://www.bilibili.com");
+					QualityList.insertLast(item);
 				}
 			}
 		}
-	}
-	log("live_url: " + url);
-	if (!url.empty()) {
-		log("set referer: ");
-		HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
 		if (@MetaData !is null) {
 			if (liveTitle.Trim().empty()) {
 				liveTitle = "Bilibili 直播 " + id;
@@ -1950,6 +1906,8 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 			}
 			startLiveDanmaku(room_id, liveTitle.Trim());
 		}
+	} else if (requestedQn > 0 && @MetaData !is null) {
+		MetaData["errorMessage"] = "Bilibili 未返回指定清晰度（qn=" + requestedQn + "）的直播流。";
 	}
 
 	return url;

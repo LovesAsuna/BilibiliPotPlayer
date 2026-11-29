@@ -38,6 +38,8 @@
 
 将 Bilibili 链接拖到 PotPlayer，或者按 <kbd>ctrl</kbd> + <kbd>U</kbd> 粘贴 Bilibili 链接即可播放。可参考[视频](https://www.bilibili.com/video/BV1mM41177kT)
 
+如果 PotPlayer 切换直播画质时又回到默认档，可在直播间链接末尾加 `?qn=250`（720P 超清）或 `?qn=10000`（原画）再打开。此方式只播放指定档位；B 站未返回该档位时不会自动降档。
+
 ### 弹幕与对白字幕
 
 安装辅助程序后，普通视频按 <kbd>L</kbd> 切换弹幕和 B 站提供的对白字幕轨。打开直播间时，实时弹幕会直接显示在画面上。
