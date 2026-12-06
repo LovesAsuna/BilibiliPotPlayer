@@ -479,6 +479,87 @@ void addVideoSubtitles(dictionary &MetaData, const string &in cid, const string 
 	MetaData["subtitle"] = tracks;
 }
 
+void collectDashUrls(JsonValue stream, array<string> &inout urls) {
+	string base = stream["baseUrl"].asString();
+	if (!base.empty() && urls.find(base) < 0) {
+		urls.insertLast(base);
+	}
+	JsonValue backups = stream["backupUrl"];
+	for (uint i = 0; i < backups.size(); i++) {
+		string backup = backups[i].asString();
+		if (!backup.empty() && urls.find(backup) < 0) {
+			urls.insertLast(backup);
+		}
+	}
+}
+
+string dashPlaybackUrl(JsonValue stream) {
+	array<string> urls;
+	collectDashUrls(stream, urls);
+	if (urls.empty()) {
+		return "";
+	}
+	setBilibiliPlaybackHeaders(urls[0]);
+	return urls[0];
+}
+
+string playbackLineLabel(const string &in quality, bool backup) {
+	return backup ? "- " + quality + " 备份" : quality;
+}
+
+class DashVideoTrack {
+	int quality;
+	int codec;
+	array<string> urls;
+}
+
+string appendDashVideo(JsonValue videos, array<dictionary> &QualityList) {
+	array<DashVideoTrack@> tracks;
+	for (uint i = 0; i < videos.size(); i++) {
+		int quality = videos[i]["id"].asInt();
+		int codec = videos[i]["codecid"].asInt();
+		DashVideoTrack@ track;
+		for (uint j = 0; j < tracks.length(); j++) {
+			if (tracks[j].quality == quality && tracks[j].codec == codec) {
+				@track = tracks[j];
+				break;
+			}
+		}
+		if (track is null) {
+			@track = DashVideoTrack();
+			track.quality = quality;
+			track.codec = codec;
+			tracks.insertLast(track);
+		}
+		collectDashUrls(videos[i], track.urls);
+	}
+	string url;
+	for (uint i = 0; i < tracks.length(); i++) {
+		DashVideoTrack@ track = tracks[i];
+		if (track.urls.empty()) {
+			continue;
+		}
+		url = track.urls[0];
+		if (@QualityList is null) {
+			setBilibiliPlaybackHeaders(url);
+			continue;
+		}
+		for (uint line = 0; line < track.urls.length() && line < 2; line++) {
+			dictionary item;
+			string label = playbackLineLabel(getVideoquality(track.quality) + getCodec(track.codec), line != 0);
+			string trackUrl = track.urls[line];
+			setBilibiliPlaybackHeaders(trackUrl);
+			item["url"] = trackUrl;
+			item["quality"] = label;
+			item["qualityDetail"] = label;
+			// PotPlayer selects by itag, so the backup must not share the primary's ID.
+			item["itag"] = getTrueItag(track.quality * 10 + track.codec) + (line == 0 ? 0 : 10000);
+			QualityList.insertLast(item);
+		}
+	}
+	return url;
+}
+
 string Video(string bvid, const string &in path, dictionary &MetaData, array<dictionary> &QualityList) {
 	log("--------------------------------------------------");
 	string res;
@@ -602,27 +683,12 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 			}
 
 			if (data["dash"].isObject()) {
-				JsonValue videos = data["dash"]["video"];
-				if (@QualityList !is null) {
-					for (int i = 0; i < videos.size(); i++) {
-						int quality = videos[i]["id"].asInt();
-						dictionary qualityitem;
-						int codecid = videos[i]["codecid"].asInt();
-						url = videos[i]["baseUrl"].asString();
-						qualityitem["url"] = url;
-						int itag = videos[i]["id"].asInt() * 10 + codecid;
-						int trueitag = getTrueItag(itag);
-						qualityitem["quality"] = getVideoquality(quality) + getCodec(codecid);
-						qualityitem["qualityDetail"] = qualityitem["quality"];
-						qualityitem["itag"] = trueitag;
-						QualityList.insertLast(qualityitem);
-					}
-				}
+				url = appendDashVideo(data["dash"]["video"], QualityList);
 				if (data["dash"]["dolby"]["audio"].isArray()){
 					string dolbyquality;
 					dolbyquality = formatFloat(data["dash"]["dolby"]["audio"][0]["bandwidth"].asInt() / 1000.0, "", 0, 1) + "K";
 					dictionary dolbyqualityitem;
-					dolbyqualityitem["url"] = data["dash"]["dolby"]["audio"][0]["baseUrl"].asString();
+					dolbyqualityitem["url"] = dashPlaybackUrl(data["dash"]["dolby"]["audio"][0]);
 					dolbyqualityitem["quality"] = "EC-3 " + dolbyquality;
 					dolbyqualityitem["qualityDetail"] = dolbyqualityitem["quality"];
 					dolbyqualityitem["itag"] = 328;
@@ -632,7 +698,7 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 					string flacquality;
 					flacquality = formatFloat(data["dash"]["flac"]["audio"]["bandwidth"].asInt() / 1000.0, "", 0, 1) + "K";
 					dictionary flacqualityitem;
-					flacqualityitem["url"] = data["dash"]["flac"]["audio"]["baseUrl"].asString();
+					flacqualityitem["url"] = dashPlaybackUrl(data["dash"]["flac"]["audio"]);
 					flacqualityitem["quality"] = "FLAC" +flacquality;
 					flacqualityitem["qualityDetail"] = flacqualityitem["quality"];
 					flacqualityitem["itag"] = 258;
@@ -646,7 +712,7 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 						dictionary audioqualityitem;
 						int audioid = audios[i]["id"].asInt();
 						int audioitag = getAudioItag(audioid);
-						audioqualityitem["url"] = audios[i]["baseUrl"].asString();
+						audioqualityitem["url"] = dashPlaybackUrl(audios[i]);
 						audioqualityitem["quality"] =  "AAC " + audioquality;
 						audioqualityitem["qualityDetail"] = audioqualityitem["quality"];
 						audioqualityitem["itag"] = audioitag;
@@ -705,7 +771,7 @@ string Video(string bvid, const string &in path, dictionary &MetaData, array<dic
 						} else {
 							qualityitem2["url"] = url;
 						}
-						qualityitem2["quality"] = "- " + getVideoquality(qn) + getCodec(codecid) + " 备用";
+						qualityitem2["quality"] = playbackLineLabel(getVideoquality(qn) + getCodec(codecid), true);
 						qualityitem2["qualityDetail"] = qualityitem2["quality"];
 						qualityitem2["itag"] = 1;
 						QualityList.insertLast(qualityitem2);
@@ -1778,7 +1844,7 @@ array<string> getLiveV2Urls(JsonValue root, int qn, array<JsonValue> &out codecs
 	return urls;
 }
 
-void setLiveV2PlaybackHeaders(const string &in url) {
+void setBilibiliPlaybackHeaders(const string &in url) {
 	HostSetUrlRefererHTTP(url, "https://www.bilibili.com");
 	HostSetUrlUserAgentHTTP(url, BILIBILI_USER_AGENT);
 }
@@ -1981,7 +2047,7 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 	if (!defaultUrls.empty()) {
 		url = defaultUrls[0];
 		for (uint i = 0; i < defaultUrls.size(); i++) {
-			setLiveV2PlaybackHeaders(defaultUrls[i]);
+			setBilibiliPlaybackHeaders(defaultUrls[i]);
 		}
 		if (@QualityList !is null && requestedQn == 0) {
 			JsonValue qualities = playRoot["data"]["playurl_info"]["playurl"]["g_qn_desc"];
@@ -2001,13 +2067,13 @@ string Live(string id, const string &in path, dictionary &MetaData, array<dictio
 				}
 				string desc = getLiveV2QualityDesc(qualities, qn);
 				for (uint j = 0; j < urls.size(); j++) {
-					string label = j == 0 ? desc : "- " + desc + " 备份";
+					string label = playbackLineLabel(desc, j != 0);
 					dictionary item;
 					item["url"] = urls[j];
 					item["quality"] = label;
 					item["qualityDetail"] = label;
 					item["itag"] = getItag(qn) + (j == 0 ? 0 : 20);
-					setLiveV2PlaybackHeaders(urls[j]);
+					setBilibiliPlaybackHeaders(urls[j]);
 					QualityList.insertLast(item);
 				}
 			}
