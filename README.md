@@ -10,7 +10,7 @@
 
 `MediaPlayParse - Bilibili.as` 提供了解析 `Bilibili` 链接的功能。
 
-**直播弹幕、点播弹幕和对白字幕需要额外安装 [potplayer-live-danmaku](https://github.com/LovesAsuna/potplayer-live-danmaku#构建与安装)。** 按该仓库说明构建 `BilibiliLiveDanmaku.exe`，将它放在 `MediaPlayParse - Bilibili.as` 同目录下，然后重启 PotPlayer。不安装辅助程序仍可播放音视频，但不会加载这些弹幕和字幕轨。`danmaku` 里的样式设置可选，不需要配置 `server`，也不使用远程转换服务。
+**直播弹幕、点播弹幕和对白字幕需要额外安装 [potplayer-live-danmaku](https://github.com/LovesAsuna/potplayer-live-danmaku#构建与安装)。** 按该仓库说明下载或自行构建 `BilibiliLiveDanmaku.exe`，将它放在 `MediaPlayParse - Bilibili.as` 同目录下，然后重启 PotPlayer。不安装辅助程序仍可播放音视频，但不会加载这些弹幕和字幕轨。`danmaku` 里的样式设置可选，不需要配置 `server`，也不使用远程转换服务。
 
 将项目 `Media/UrlList` 路径下的 `MediaUrlList - Bilibili.as` 和 `MediaUrlList - Bilibili.ico` 两个文件复制到 `{PotPlayer 安装路径}\Extension\Media\UrlList` 文件夹下。
 
@@ -34,7 +34,7 @@
 
 ### 自动续期 Cookie（可选）
 
-1. 用 Go 1.23 或更新版本在仓库的 `tools/cookie-refresh` 目录中运行 `go build -trimpath -ldflags "-H windowsgui" -o BilibiliCookieRefresh.exe .`，将生成的文件放到 PotPlayer 的 `Extension\Media\PlayParse` 目录。它独立于弹幕辅助程序。
+1. 从仓库的 **Actions → Build Windows cookie refresh helper** 打开成功的运行，在 **Artifacts** 下载 `BilibiliCookieRefresh-windows-amd64`，解压得到 `BilibiliCookieRefresh.exe`。也可以用 Go 1.23 或更新版本在 `tools/cookie-refresh` 目录运行 `go build -trimpath -ldflags "-H windowsgui" -o BilibiliCookieRefresh.exe .` 自行构建。将该文件放到 PotPlayer 的 `Extension\Media\PlayParse` 目录；它独立于弹幕辅助程序。
 2. 在 `Bilibili_Config.json` 里填入同一次网页登录的 `cookie` 和 `refresh_token`。后者是 `www.bilibili.com` 的 Local Storage 键 `ac_time_value` 的值。配置文件需要可写，修改后重启 PotPlayer。
 3. 插件在使用 B 站接口时按需检查，不会常驻。只有 B 站要求续期才更新文件里的这两项，并在写入后确认续期。旧 Cookie 随后可能失效，包括从同一次网页登录复制的 Cookie。若 B 站不允许续期，在网页重新登录，再复制同一次登录的新 Cookie 和令牌。
 
