@@ -510,7 +510,38 @@ string playbackLineLabel(const string &in quality, bool backup) {
 class DashVideoTrack {
 	int quality;
 	int codec;
+	int itag = 0;
+	int backupItag = 0;
 	array<string> urls;
+}
+
+// PotPlayer only pairs recognized DASH video itags with a separate audio track.
+// Reserve the normal IDs first, then use spare video IDs for alternate URLs.
+void assignDashItags(array<DashVideoTrack@> &in tracks) {
+	array<int> available = {160,278,394,330,694,133,242,395,331,695,597,598,
+		100,101,134,243,396,332,696,135,244,397,333,697,102,136,247,398,
+		298,302,334,698,137,248,399,299,303,335,699,264,271,400,304,308,
+		336,700,138,266,272,313,314,315,337,401,701,402,571,702};
+	for (uint i = 0; i < tracks.length(); i++) {
+		DashVideoTrack@ track = tracks[i];
+		int idx = available.find(getTrueItag(track.quality * 10 + track.codec));
+		if (idx >= 0) {
+			track.itag = available[idx];
+			available.removeAt(idx);
+		}
+	}
+	for (uint i = 0; i < tracks.length() && !available.empty(); i++) {
+		if (tracks[i].itag == 0) {
+			tracks[i].itag = available[0];
+			available.removeAt(0);
+		}
+	}
+	for (uint i = 0; i < tracks.length() && !available.empty(); i++) {
+		if (tracks[i].urls.length() > 1) {
+			tracks[i].backupItag = available[0];
+			available.removeAt(0);
+		}
+	}
 }
 
 string appendDashVideo(JsonValue videos, array<dictionary> &QualityList) {
@@ -525,18 +556,22 @@ string appendDashVideo(JsonValue videos, array<dictionary> &QualityList) {
 				break;
 			}
 		}
-		if (track is null) {
+		bool isNew = track is null;
+		if (isNew) {
 			@track = DashVideoTrack();
 			track.quality = quality;
 			track.codec = codec;
-			tracks.insertLast(track);
 		}
 		collectDashUrls(videos[i], track.urls);
+		if (isNew && !track.urls.empty()) {
+			tracks.insertLast(track);
+		}
 	}
+	assignDashItags(tracks);
 	string url;
 	for (uint i = 0; i < tracks.length(); i++) {
 		DashVideoTrack@ track = tracks[i];
-		if (track.urls.empty()) {
+		if (track.itag == 0) {
 			continue;
 		}
 		url = track.urls[0];
@@ -544,7 +579,8 @@ string appendDashVideo(JsonValue videos, array<dictionary> &QualityList) {
 			setBilibiliPlaybackHeaders(url);
 			continue;
 		}
-		for (uint line = 0; line < track.urls.length() && line < 2; line++) {
+		uint lineCount = track.backupItag == 0 ? 1 : 2;
+		for (uint line = 0; line < lineCount; line++) {
 			dictionary item;
 			string label = playbackLineLabel(getVideoquality(track.quality) + getCodec(track.codec), line != 0);
 			string trackUrl = track.urls[line];
@@ -552,8 +588,7 @@ string appendDashVideo(JsonValue videos, array<dictionary> &QualityList) {
 			item["url"] = trackUrl;
 			item["quality"] = label;
 			item["qualityDetail"] = label;
-			// PotPlayer selects by itag, so the backup must not share the primary's ID.
-			item["itag"] = getTrueItag(track.quality * 10 + track.codec) + (line == 0 ? 0 : 10000);
+			item["itag"] = line == 0 ? track.itag : track.backupItag;
 			QualityList.insertLast(item);
 		}
 	}
