@@ -75,7 +75,15 @@ func run(arg string) string {
 	if err != nil || strings.ContainsRune(path, 0) || strings.HasPrefix(path, `\\`) {
 		return "config-error"
 	}
-	path, err = filepath.Abs(path)
+	return withConfigLock(path, func(path string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		return refreshConfig(ctx, newClient(), path, protectScratch, replaceFile)
+	})
+}
+
+func withConfigLock(path string, action func(string) string) string {
+	path, err := filepath.Abs(path)
 	if err != nil || len(filepath.VolumeName(path)) != 2 {
 		return "config-error"
 	}
@@ -92,12 +100,15 @@ func run(arg string) string {
 		return "busy"
 	}
 	defer releaseMutex.Call(mutex)
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	return refreshConfig(ctx, newClient(), path, protectScratch, replaceFile)
+	return action(path)
 }
 
 func main() {
+	// PotPlayer always passes an encoded path and expects only a status on stdout.
+	if len(os.Args) == 1 {
+		showLogin()
+		return
+	}
 	if len(os.Args) != 2 || os.Args[1] == "" {
 		fmt.Fprint(os.Stdout, "config-error")
 		return

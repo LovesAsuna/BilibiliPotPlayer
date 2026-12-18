@@ -1,5 +1,5 @@
 {
-	// 填写账号 Cookie
+	// 双击 BilibiliCookieRefresh.exe 扫码保存登录信息，也可手动填写 Cookie
 	"cookie": "",
 	// 可选：同一次网页登录的 Local Storage 值 ac_time_value；留空不自动续期
 	"refresh_token": "",

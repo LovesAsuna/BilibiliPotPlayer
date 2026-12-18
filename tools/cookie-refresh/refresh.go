@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -14,8 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -147,15 +144,11 @@ func mergeCookies(old string, user string, cookies []*http.Cookie) (string, stri
 
 // The only output returned to PotPlayer is a fixed status; credentials stay in the config.
 func refreshConfig(ctx context.Context, client *http.Client, path string, protect, replace func(string, string) error) string {
-	raw, info, err := readConfig(path)
+	config, err := loadConfig(path)
 	if err != nil {
 		return "config-error"
 	}
-	fields, err := credentialFields(raw)
-	if err != nil {
-		return "config-error"
-	}
-	cookie, token := fields["cookie"], fields["refresh_token"]
+	cookie, token := config.cookie, config.token
 	cookie.value, token.value = strings.TrimSpace(cookie.value), strings.TrimSpace(token.value)
 	if token.value == "" {
 		return "disabled"
@@ -195,19 +188,11 @@ func refreshConfig(ctx context.Context, client *http.Client, path string, protec
 	}
 
 	// Check that the target directory is writable before rotating credentials.
-	file, err := os.CreateTemp(filepath.Dir(path), ".bilibili-config-*")
+	file, err := config.prepare(protect)
 	if err != nil {
 		return "config-error"
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	if protect(path, file.Name()) != nil {
-		return "config-error"
-	}
-	latest, latestInfo, err := readConfig(path)
-	if err != nil || !os.SameFile(info, latestInfo) || !bytes.Equal(latest, raw) {
-		return "config-error"
-	}
+	defer discard(file)
 	form := url.Values{"csrf": {values["bili_jct"]}, "refresh_csrf": {string(csrf[1])}, "source": {"main_web"}, "refresh_token": {token.value}}
 	data, setCookies, err := request(ctx, client, passport+"cookie/refresh", cookie.value, form)
 	var refreshed reply
@@ -222,15 +207,7 @@ func refreshConfig(ctx context.Context, client *http.Client, path string, protec
 	if *refreshed.Code != 0 || refreshed.Data.Status == nil || *refreshed.Data.Status != 0 || !tokenPattern.MatchString(newToken) || newToken == token.value || !ok {
 		return "network-error"
 	}
-	updated := replaceValues(raw, cookie, token, newCookie, newToken)
-	if len(updated) > maxConfig || file.Chmod(info.Mode().Perm()) != nil {
-		return "config-error"
-	}
-	if _, err := file.Write(updated); err != nil || file.Sync() != nil || file.Close() != nil {
-		return "config-error"
-	}
-	latest, latestInfo, err = readConfig(path)
-	if err != nil || !os.SameFile(info, latestInfo) || !bytes.Equal(latest, raw) || replace(path, file.Name()) != nil {
+	if config.save(file, newCookie, newToken, replace) != nil {
 		return "config-error"
 	}
 

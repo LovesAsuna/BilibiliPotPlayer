@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"unicode/utf8"
 )
 
@@ -121,8 +122,67 @@ func readConfig(path string) ([]byte, os.FileInfo, error) {
 func replaceValues(raw []byte, cookieField, tokenField field, cookie, token string) []byte {
 	first, _ := json.Marshal(cookie)
 	second, _ := json.Marshal(token)
+	if tokenField.end == 0 { // Older plugin templates have only a cookie field.
+		return bytes.Join([][]byte{raw[:cookieField.start], first, []byte(`, "refresh_token": `), second, raw[cookieField.end:]}, nil)
+	}
 	if cookieField.start > tokenField.start {
 		cookieField, tokenField, first, second = tokenField, cookieField, second, first
 	}
 	return bytes.Join([][]byte{raw[:cookieField.start], first, raw[cookieField.end:tokenField.start], second, raw[tokenField.end:]}, nil)
+}
+
+// A scan may take minutes. Never overwrite edits or a concurrent renewal made since it began.
+type configSnapshot struct {
+	path          string
+	raw           []byte
+	info          os.FileInfo
+	cookie, token field
+}
+
+func loadConfig(path string) (*configSnapshot, error) {
+	raw, info, err := readConfig(path)
+	if err != nil {
+		return nil, errConfig
+	}
+	fields, err := credentialFields(raw)
+	if err != nil || fields["cookie"].end == 0 {
+		return nil, errConfig
+	}
+	return &configSnapshot{path, raw, info, fields["cookie"], fields["refresh_token"]}, nil
+}
+
+func (s *configSnapshot) unchanged() bool {
+	raw, info, err := readConfig(s.path)
+	return err == nil && os.SameFile(info, s.info) && bytes.Equal(raw, s.raw)
+}
+
+func discard(file *os.File) {
+	file.Close()
+	os.Remove(file.Name())
+}
+
+func (s *configSnapshot) prepare(protect func(string, string) error) (*os.File, error) {
+	file, err := os.CreateTemp(filepath.Dir(s.path), ".bilibili-config-*")
+	if err != nil {
+		return nil, errConfig
+	}
+	if protect(s.path, file.Name()) != nil || !s.unchanged() {
+		discard(file)
+		return nil, errConfig
+	}
+	return file, nil
+}
+
+func (s *configSnapshot) save(file *os.File, cookie, token string, replace func(string, string) error) error {
+	updated := replaceValues(s.raw, s.cookie, s.token, cookie, token)
+	if len(updated) > maxConfig || file.Chmod(s.info.Mode().Perm()) != nil {
+		return errConfig
+	}
+	if _, err := file.Write(updated); err != nil || file.Sync() != nil || file.Close() != nil {
+		return errConfig
+	}
+	if !s.unchanged() || replace(s.path, file.Name()) != nil {
+		return errConfig
+	}
+	return nil
 }

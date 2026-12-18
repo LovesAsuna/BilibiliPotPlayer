@@ -20,7 +20,7 @@
 
 ## 登录
 
-找到刚刚复制过去的配置文件 `Bilibili_Config.json`，填写 Cookie 等设置内容。 打开 PotPlayer，按 <kbd>F5</kbd> 打开选项，点击`扩展功能`下的`媒体播放列表/项目`，再点击 `Bilibili`，然后打开`账户设置`，填写配置文件路径，如 `D:\DAUM\PotPlayer\Extension\Media\PlayParse\Bilibili_Config.json`。每次修改完配置文件，可能都要重启 PotPlayer 才能生效。
+先按下文扫码登录或手动填写 `Bilibili_Config.json`。打开 PotPlayer，按 <kbd>F5</kbd> 打开选项，点击`扩展功能`下的`媒体播放列表/项目`，再点击 `Bilibili`，然后打开`账户设置`，填写配置文件路径，如 `D:\DAUM\PotPlayer\Extension\Media\PlayParse\Bilibili_Config.json`。每次修改完配置文件，可能都要重启 PotPlayer 才能生效。
 
 ![Settings](https://cdn.jsdelivr.net/gh/chen310/BilibiliPotPlayer/public/settings.png)
 
@@ -28,17 +28,23 @@
 
 ![Test](https://cdn.jsdelivr.net/gh/chen310/BilibiliPotPlayer/public/test.png)
 
-### Cookies 获取
+### 扫码登录（Windows）
 
-[获取Cookie](https://github.com/chen310/BilibiliPotPlayer/issues/62#issuecomment-1841909583)
+1. 从 **Actions → Build Windows cookie refresh helper** 的成功运行中下载 **Artifacts → BilibiliCookieRefresh-windows-amd64**，解压并将 `BilibiliCookieRefresh.exe` 放在 PotPlayer 的 `Extension\Media\PlayParse` 目录。它独立于弹幕辅助程序。
+2. 双击 `BilibiliCookieRefresh.exe`。MyGo 原生窗口默认使用同目录的 `Bilibili_Config.json`。若 PotPlayer 使用其他路径，请点「选择配置」并选中同一文件。文件及其目录需要可写。
+3. 用哔哩哔哩 App 扫码并在手机上确认。核对窗口中的 UID 和配置路径，点击「保存登录信息」，程序会将同一登录返回的 `cookie` 和 `refresh_token` 写入配置，保留注释和其他设置。重启 PotPlayer 后生效。
 
-### 自动续期 Cookie（可选）
+**若 B 站未签发刷新令牌**，程序不会自动覆盖配置。选择「仅保存 Cookie」会清空旧令牌、关闭自动续期；也可以重新扫码或直接关闭窗口保留原配置。二维码在本机生成，登录只请求 B 站接口。配置内的登录凭据是明文，请勿分享、上传或提交到仓库。
 
-1. 从仓库的 **Actions → Build Windows cookie refresh helper** 打开成功的运行，在 **Artifacts** 下载 `BilibiliCookieRefresh-windows-amd64`，解压得到 `BilibiliCookieRefresh.exe`。也可以用 Go 1.23 或更新版本在 `tools/cookie-refresh` 目录运行 `go build -trimpath -ldflags "-H windowsgui" -o BilibiliCookieRefresh.exe .` 自行构建。将该文件放到 PotPlayer 的 `Extension\Media\PlayParse` 目录；它独立于弹幕辅助程序。
-2. 在 `Bilibili_Config.json` 里填入同一次网页登录的 `cookie` 和 `refresh_token`。后者是 `www.bilibili.com` 的 Local Storage 键 `ac_time_value` 的值。配置文件需要可写，修改后重启 PotPlayer。
-3. 插件在使用 B 站接口时按需检查，不会常驻。只有 B 站要求续期才更新文件里的这两项，并在写入后确认续期。旧 Cookie 随后可能失效，包括从同一次网页登录复制的 Cookie。若 B 站不允许续期，在网页重新登录，再复制同一次登录的新 Cookie 和令牌。
+自行构建：用 Go 1.27.3 或更新版本在 `tools/cookie-refresh` 目录运行 `go build -trimpath -ldflags "-H windowsgui" -o BilibiliCookieRefresh.exe .`。
 
-`refresh_token` 留空时仍照常使用手工配置的 Cookie。不向第三方发送这两项凭据，也不要把填过的配置提交到仓库。
+### 手动登录与自动续期
+
+也可以[手动获取 Cookie](https://github.com/chen310/BilibiliPotPlayer/issues/62#issuecomment-1841909583)。可选的 `refresh_token` 来自同一次网页登录的 `www.bilibili.com` Local Storage 键 `ac_time_value`，留空则不自动续期。不能将旧令牌与另一份 Cookie 混用。
+
+配置两项后，插件调用同一程序静默检查续期，不弹窗、不常驻。只有 B 站要求续期才更新这两项，写入成功后才确认续期。旧 Cookie 随后可能失效，包括使用同一份登录信息的其他客户端。登录失效时可以重新扫码。
+
+接口参考：[Web 扫码登录](https://sessionhu.github.io/bilibili-API-collect/docs/login/login_action/QR.html)（社区整理）。
 
 ## 使用方法
 
